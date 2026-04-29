@@ -1,0 +1,29 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: mine-safety-backend
+  datasource:
+    url: jdbc:mysql://localhost:3306/mine_safety?useSSL=false&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: root
+    password: 1111
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+zlmedia:
+  url: http://localhost
+  port: 80
+  secret: w4NHapb27coAJKAw92kNKjnujFYbL9V6
+  vhost: __defaultVhost__
+  app: live
