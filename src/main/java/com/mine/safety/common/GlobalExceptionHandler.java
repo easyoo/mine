@@ -48,7 +48,24 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<ApiResponse<Object>> handleException(Exception e) {
+    public ResponseEntity<Object> handleException(Exception e) {
+        // Check if this is a video streaming endpoint by checking the current request
+        // If so, return a simple status without ApiResponse to avoid Content-Type conflict
+        try {
+            org.springframework.web.context.request.RequestAttributes requestAttributes = 
+                org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+            if (requestAttributes instanceof org.springframework.web.context.request.ServletRequestAttributes) {
+                javax.servlet.http.HttpServletRequest request = 
+                    ((org.springframework.web.context.request.ServletRequestAttributes) requestAttributes).getRequest();
+                String uri = request.getRequestURI();
+                if (uri != null && uri.contains("/api/video-records/play")) {
+                    // For video streaming endpoint, return status only
+                    return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+                }
+            }
+        } catch (Exception ignored) {
+            // If we can't check the request, fall through to normal handling
+        }
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(ApiResponse.error(500, "服务器错误，请稍后重试"));
     }

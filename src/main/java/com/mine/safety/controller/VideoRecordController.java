@@ -2,6 +2,7 @@ package com.mine.safety.controller;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.mine.safety.common.ApiResponse;
+import com.mine.safety.common.JwtUtil;
 import com.mine.safety.entity.VideoRecord;
 import com.mine.safety.service.VideoRecordService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +26,9 @@ public class VideoRecordController {
 
     @Autowired
     private VideoRecordService videoRecordService;
+
+    @Autowired
+    private JwtUtil jwtUtil;
 
     /**
      * Start recording for a camera
@@ -151,27 +155,106 @@ public class VideoRecordController {
     }
 
     /**
-     * Play video file
-     * GET /api/video-records/play?path=/path/to/video.mp4
+     * Play video file with streaming support
+     * GET /api/video-records/play?path=/path/to/video.mp4&token=xxx
      */
     @GetMapping("/play")
-    public ResponseEntity<Resource> playVideo(@RequestParam String path) {
+    public ResponseEntity<Resource> playVideo(
+            @RequestParam String path,
+            @RequestParam(required = false) String token,
+            @RequestHeader(value = "Range", required = false) String rangeHeader) {
         try {
+            // Validate token
+            if (token == null || token.isEmpty()) {
+                return ResponseEntity.status(401).build();
+            }
+            try {
+                jwtUtil.getClaimsFromToken(token);
+            } catch (Exception e) {
+                return ResponseEntity.status(401).build();
+            }
+            
             File file = new File(path);
             if (!file.exists()) {
                 return ResponseEntity.notFound().build();
             }
             
-            Resource resource = new FileSystemResource(file);
-            Path filePath = Paths.get(path);
+            long fileLength = file.length();
             String contentType = "video/mp4";
             
+            // Handle Range header for streaming
+            if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+                String[] ranges = rangeHeader.substring(6).split("-");
+                long start = Long.parseLong(ranges[0]);
+                long end = ranges.length > 1 ? Long.parseLong(ranges[1]) : fileLength - 1;
+                
+                if (end >= fileLength) {
+                    end = fileLength - 1;
+                }
+                
+                long contentLength = end - start + 1;
+                
+                // Use a custom InputStream that reads only the requested range
+                java.io.InputStream inputStream = new java.io.FileInputStream(file) {
+                    private long bytesRemaining = contentLength;
+                    private long skipped = 0;
+                    
+                    @Override
+                    public long skip(long n) throws java.io.IOException {
+                        long toSkip = Math.min(n, contentLength - skipped);
+                        long actuallySkipped = super.skip(toSkip);
+                        skipped += actuallySkipped;
+                        return actuallySkipped;
+                    }
+                    
+                    @Override
+                    public int read() throws java.io.IOException {
+                        if (bytesRemaining <= 0) return -1;
+                        int b = super.read();
+                        if (b != -1) bytesRemaining--;
+                        return b;
+                    }
+                    
+                    @Override
+                    public int read(byte[] b, int off, int len) throws java.io.IOException {
+                        if (bytesRemaining <= 0) return -1;
+                        int bytesToRead = (int) Math.min(len, bytesRemaining);
+                        int bytesRead = super.read(b, off, bytesToRead);
+                        if (bytesRead != -1) bytesRemaining -= bytesRead;
+                        return bytesRead;
+                    }
+                };
+                
+                // Skip to start position
+                inputStream.skip(start);
+                
+                org.springframework.core.io.InputStreamResource resource = 
+                    new org.springframework.core.io.InputStreamResource(inputStream);
+                
+                return ResponseEntity.status(org.springframework.http.HttpStatus.PARTIAL_CONTENT)
+                        .header(HttpHeaders.CONTENT_TYPE, contentType)
+                        .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                        .header(HttpHeaders.CONTENT_RANGE, "bytes " + start + "-" + end + "/" + fileLength)
+                        .header(HttpHeaders.CONTENT_LENGTH, String.valueOf(contentLength))
+                        .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + file.getName() + "\"")
+                        .body(resource);
+            }
+            
+            // Return full content
+            Resource resource = new FileSystemResource(file);
             return ResponseEntity.ok()
-                    .contentType(MediaType.parseMediaType(contentType))
+                    .header(HttpHeaders.CONTENT_TYPE, contentType)
+                    .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                    .header(HttpHeaders.CONTENT_LENGTH, String.valueOf(fileLength))
                     .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + file.getName() + "\"")
                     .body(resource);
+        } catch (NumberFormatException e) {
+            e.printStackTrace();
+            return ResponseEntity.status(400).build();
         } catch (Exception e) {
-            return ResponseEntity.internalServerError().build();
+            // Return error response directly to avoid GlobalExceptionHandler conflict
+            e.printStackTrace();
+            return ResponseEntity.status(500).build();
         }
     }
 }
